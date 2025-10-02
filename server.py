@@ -716,12 +716,12 @@ async def get_dashboard_data(
         "total_applications": sum(stage_counts.values())
     }
 
-# Basic routes
-@api_router.get("/")
+# Basic routes at the ROOT (so / and /health work)
+@app.get("/")
 async def root():
     return {"message": "Track My Hire API v1.0.0", "status": "operational"}
 
-@api_router.get("/health")
+@app.get("/health")
 async def health_check():
     return {"status": "healthy", "timestamp": datetime.now(timezone.utc)}
 

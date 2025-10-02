@@ -1,0 +1,208 @@
+from openai import OpenAI
+from typing import Dict, Any, List, Optional
+import json
+import os
+from dotenv import load_dotenv
+import uuid
+import asyncio
+
+load_dotenv()
+
+class AIClient:
+    def __init__(self):
+        self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+        
+    async def classify_intent(self, subject: str, body: str, sender: str = "", thread_context: str = "") -> Dict[str, Any]:
+        """Classify email intent using GPT-5"""
+        session_id = f"intent-{uuid.uuid4()}"
+        
+      with open("/app/prompts/intent_mapping.system.md", "r") as f:
+            system_prompt = f.read()
+            
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=session_id,
+            system_message=system_prompt
+        ).with_model("openai", "gpt-5")
+        
+        message_content = f"""
+        Subject: {subject}
+        Body: {body}
+        Sender: {sender}
+        Thread Context: {thread_context}
+        
+        Classify this message and return JSON only.
+        """
+        
+        user_message = UserMessage(text=message_content)
+        response = await chat.send_message(user_message)
+        
+        try:
+            result = json.loads(response)
+            return result
+        except json.JSONDecodeError:
+            # Fallback if JSON parsing fails
+            return {
+                "intent": "none",
+                "confidence": 0.0,
+                "rationale": "Failed to parse AI response"
+            }
+    
+    async def infer_rejection_reasons(
+        self, 
+        resume_jd_similarity: float,
+        stage_path: List[str],
+        assessment_score: Optional[float] = None,
+        communication_latency_hours: Optional[float] = None,
+        other_signals: Dict[str, Any] = None
+    ) -> Dict[str, Any]:
+        """Infer rejection reasons using GPT-5"""
+        session_id = f"reasons-{uuid.uuid4()}"
+        
+        with open("/app/prompts/reason_inference.system.md", "r") as f:
+            system_prompt = f.read()
+            
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=session_id,
+            system_message=system_prompt
+        ).with_model("openai", "gpt-5")
+        
+        signals = {
+            "resume_jd_similarity": resume_jd_similarity,
+            "stage_progression": stage_path,
+            "assessment_score": assessment_score,
+            "communication_latency_hours": communication_latency_hours,
+            **(other_signals or {})
+        }
+        
+        message_content = f"""
+        Based on these signals, infer the most likely rejection reasons:
+        {json.dumps(signals, indent=2)}
+        
+        Return JSON only with up to 3 reasons.
+        """
+        
+        user_message = UserMessage(text=message_content)
+        response = await chat.send_message(user_message)
+        
+        try:
+            result = json.loads(response)
+            return result
+        except json.JSONDecodeError:
+            return {
+                "reasons": [],
+                "notes": "Failed to parse AI response"
+            }
+    
+    async def generate_coach_cards(self, reason_code: str, candidate_profile: Dict[str, Any], job_description: str = "") -> Dict[str, Any]:
+        """Generate personalized coach cards using GPT-5"""
+        session_id = f"coaching-{uuid.uuid4()}"
+        
+        with open("/app/prompts/coach_cards.system.md", "r") as f:
+            system_prompt = f.read()
+            
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=session_id,
+            system_message=system_prompt
+        ).with_model("openai", "gpt-5")
+        
+        message_content = f"""
+        Generate coach cards for:
+        Reason Code: {reason_code}
+        
+        Candidate Profile:
+        {json.dumps(candidate_profile, indent=2)}
+        
+        Job Description Context:
+        {job_description}
+        
+        Return JSON only with personalized coaching cards.
+        """
+        
+        user_message = UserMessage(text=message_content)
+        response = await chat.send_message(user_message)
+        
+        try:
+            result = json.loads(response)
+            return result
+        except json.JSONDecodeError:
+            return {
+                "cards": []
+            }
+    
+    async def moderate_content(self, text: str) -> Dict[str, Any]:
+        """Use Claude 4 for content moderation and safety"""
+        session_id = f"moderation-{uuid.uuid4()}"
+        
+        system_prompt = """
+        You are a content moderator. Review the provided text and identify any:
+        1. Protected class information (race, gender, age, religion, etc.)
+        2. Potentially sensitive personal information
+        3. Inappropriate or offensive content
+        
+        Return JSON:
+        {
+            "is_safe": true/false,
+            "issues_found": ["list of issues"],
+            "sanitized_text": "cleaned version of text",
+            "confidence": 0.95
+        }
+        """
+        
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=session_id,
+            system_message=system_prompt
+        ).with_model("anthropic", "claude-4-sonnet-20250514")
+        
+        user_message = UserMessage(text=f"Review this text: {text}")
+        response = await chat.send_message(user_message)
+        
+        try:
+            result = json.loads(response)
+            return result
+        except json.JSONDecodeError:
+            return {
+                "is_safe": True,
+                "issues_found": [],
+                "sanitized_text": text,
+                "confidence": 0.5
+            }
+    
+    async def draft_email(self, context: Dict[str, Any], email_type: str, tone: str = "neutral") -> str:
+        """Draft professional emails using GPT-5"""
+        session_id = f"email-{uuid.uuid4()}"
+        
+        system_prompt = f"""
+        You are a professional email assistant. Draft emails that are:
+        - {tone} in tone
+        - Professional and appropriate
+        - Concise but complete
+        - Free of protected class references
+        
+        Email types: check_in, thank_you, scheduling_reply, offer_question
+        """
+        
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=session_id,
+            system_message=system_prompt
+        ).with_model("openai", "gpt-5")
+        
+        message_content = f"""
+        Draft a {email_type} email with {tone} tone.
+        Context: {json.dumps(context, indent=2)}
+        
+        Return only the email content.
+        """
+        
+        user_message = UserMessage(text=message_content)
+        response = await chat.send_message(user_message)
+        
+        return response
+
+# Global AI client instance
+ai_client = AIClient()
